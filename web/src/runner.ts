@@ -2,6 +2,7 @@
 // Runners are shared across users: claims are global (oldest first) and every route acts on the job row's user_id.
 // ponytail: no per-user fairness; one heavy user can delay others until Phase 2 queues.
 import { type Env, type Handler, HttpError, first, parseParts, partNumber, readJSON, runnerName, serveR2, splitFilename, retryIdempotent } from "./http";
+import { saveActionItems } from "./actions";
 import { notifyJob } from "./push";
 import { getSettings } from "./settings";
 import { notesBlock } from "./share";
@@ -408,11 +409,14 @@ export const runnerRoutes: [string, RegExp, Handler][] = [
   }],
 
   ["POST", /^\/api\/runner\/summar(?:y|ies)\/(\d+)\/result$/, async (req, env, [sid], _url, ctx) => {
-    const body = await readJSON<{ runner?: unknown; content_md?: unknown }>(req);
+    const body = await readJSON<{ runner?: unknown; content_md?: unknown; action_items?: unknown }>(req);
     if (typeof body.content_md !== "string") throw new HttpError(400, "content_md required");
-    const r = await env.DB.prepare(`UPDATE summaries SET status='done', content_md=?3, error=NULL, lease_until=NULL
-      WHERE id=?1 AND runner=?2 AND ${ACTIVE.summaries}`).bind(id(sid), runnerName(body), body.content_md).run();
-    if (!r.meta.changes) throw new HttpError(409, "lease lost");
+    if (body.action_items !== undefined && !Array.isArray(body.action_items)) throw new HttpError(400, "action_items must be an array");
+    const done = await env.DB.prepare(`UPDATE summaries SET status='done', content_md=?3, error=NULL, lease_until=NULL
+      WHERE id=?1 AND runner=?2 AND ${ACTIVE.summaries} RETURNING recording_id, user_id`).bind(id(sid), runnerName(body), body.content_md).first<{ recording_id: number; user_id: number }>();
+    if (!done) throw new HttpError(409, "lease lost");
+    // an older runner sends no action_items: keep what is there
+    if (body.action_items) await saveActionItems(env, done.user_id, done.recording_id, id(sid), body.action_items);
     ctx.waitUntil(notifyJob(env, "summaries", id(sid), "摘要完成"));
     return { ok: true };
   }],

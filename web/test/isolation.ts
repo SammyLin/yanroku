@@ -86,13 +86,15 @@ export async function runIsolation(o: IsolationOptions) {
   const pA = (await ok(call(A, "GET", "/api/persons")))[0].id;
   await ok(call(A, "PUT", "/api/settings", { about: "A-about-secret", me: pA, vocab: ["A-vocab"] }));
   const sumA = (await ok(call(A, "POST", `/api/recordings/${recA}/summaries`, { template_id: "meeting" }))).id;
+  let itemA = 0; // set once the summary result is in (below)
   {
     const { job } = await runner("POST", "/api/runner/claim", R);
     assert.equal(job.kind, "summary");
     assert.equal(job.id, sumA);
     assert.equal(job.settings.about, "A-about-secret", "claim carries the job owner's settings");
     assert.equal(job.settings.me, "Alice");
-    await runner("POST", `/api/runner/summaries/${sumA}/result`, { ...R, content_md: "# A summary" });
+    await runner("POST", `/api/runner/summaries/${sumA}/result`, { ...R, content_md: "# A summary", action_items: [{ text: "A-todo-secret", owner: "A" }] });
+    itemA = (await ok(call(A, "GET", `/api/recordings/${recA}`))).action_items[0].id;
   }
   const askA = (await ok(call(A, "POST", "/api/asks", { question: "A-question?" }))).id;
   {
@@ -196,6 +198,15 @@ export async function runIsolation(o: IsolationOptions) {
     }],
     ["GET", "/api/templates", () => ok(call(B, "GET", "/api/templates"))],
     n404("POST", `/api/recordings/${recA}/summaries`, { template_id: "meeting" }),
+    ["GET", "/api/action-items", async () => {
+      for (const q of ["", "?open=1", `?folder=${fA}`]) notIn(await ok(call(B, "GET", `/api/action-items${q}`)), itemA, `action items ${q}`);
+      assert.ok(!(await call(B, "GET", `/api/recordings/${recB}`)).text.includes("A-todo-secret"), "B's recording leaks A's item");
+    }],
+    ["PATCH", `/api/action-items/${itemA}`, async () => {
+      await status(call(B, "PATCH", `/api/action-items/${itemA}`, { done: true, text: "pwned" }), 404, "B ticks A's action item");
+      const mine = (await ok(call(A, "GET", "/api/action-items?open=1"))).find((x: { id: number }) => x.id === itemA);
+      assert.equal(mine?.text, "A-todo-secret", "A's item changed or left the open list");
+    }],
     n404("DELETE", `/api/summaries/${sumA}`),
     n404("PATCH", `/api/summaries/${sumA}`, { content_md: "pwned" }),
     n404("POST", `/api/recordings/${recA}/share`, { transcript: true }),
@@ -320,6 +331,37 @@ export async function runIsolation(o: IsolationOptions) {
     await status(call(null, "GET", `/s/${sh.share_token}`), 404, "revoked share");
     await ok(call(A, "PATCH", `/api/recordings/${recA}`, { notes: null }));
     await ok(call(A, "PATCH", `/api/summaries/${sumA}`, { content_md: "# A summary" }));
+  }
+
+  // ---- action items: tick, regenerate (open ones replaced, done ones kept; no field = untouched), folder filter
+  {
+    const open = async (q = "?open=1") => (await ok(call(A, "GET", `/api/action-items${q}`))) as { id: number; text: string; recording_title: string; done_at: string | null }[];
+    assert.equal((await open())[0].recording_title, "a-secret");
+    await status(call(A, "PATCH", `/api/action-items/${itemA}`, {}), 400, "empty patch");
+    await status(call(A, "PATCH", `/api/action-items/${itemA}`, { done: "yes" }), 400, "non-boolean done");
+    const second = async (items?: unknown[]) => {
+      const sid = (await ok(call(A, "POST", `/api/recordings/${recA}/summaries`, { template_id: "meeting" }))).id;
+      const { job } = await runner("POST", "/api/runner/claim", R);
+      assert.equal(job.id, sid);
+      await runner("POST", `/api/runner/summaries/${sid}/result`, { ...R, content_md: "# again", ...(items && { action_items: items }) });
+      await ok(call(A, "DELETE", `/api/summaries/${sid}`));
+    };
+    await ok(call(A, "PATCH", `/api/action-items/${itemA}`, { text: "A-todo-edited" }));
+    await second([{ text: "new-1", due: "2026-12-10" }, { text: "bad due", due: "soon" }, { text: " " }, 7]);
+    assert.deepEqual((await open()).map((x) => x.text).sort(), ["bad due", "new-1"], "open item replaced");
+    const [n1] = (await open()).filter((x) => x.text === "new-1");
+    assert.equal((await ok(call(A, "PATCH", `/api/action-items/${n1.id}`, { done: true }))).done_at !== null, true);
+    await second([{ text: "new-2" }]);
+    assert.deepEqual((await open()).map((x) => x.text).sort(), ["new-2"], "done is not listed as open");
+    assert.deepEqual((await open("")).map((x) => x.text).sort(), ["new-1", "new-2"], "done one survives regeneration");
+    await second(); // an older runner sends no field
+    assert.deepEqual((await open()).map((x) => x.text), ["new-2"]);
+    assert.equal((await open(`?open=1&folder=${fA}`)).length, 1);
+    assert.equal((await open(`?open=1&folder=${fA + 999}`)).length, 0);
+    await status(call(A, "GET", "/api/action-items?folder=x"), 400, "bad folder");
+    await ok(call(A, "PATCH", `/api/action-items/${n1.id}`, { done: false }));
+    await second([]); // [] = none: clears the open ones
+    assert.deepEqual((await open()).map((x) => x.text), []);
   }
 
   // ---- A re-reads everything: B's attempts changed nothing

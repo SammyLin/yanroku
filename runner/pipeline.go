@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -413,6 +414,41 @@ func summarize(ctx context.Context, cfg Config, templateID, lang, transcript str
 		return "", nil, err
 	}
 	return stripFence(reply), usage, nil
+}
+
+// actionItem is one follow-up pulled out of a summary; Owner and Due are "" when the summary names none.
+type actionItem struct {
+	Text  string `json:"text"`
+	Owner string `json:"owner,omitempty"`
+	Due   string `json:"due,omitempty"`
+}
+
+// extractActions asks the LLM for the action items of a finished summary (a second, cheap call on the summary, not the transcript).
+func extractActions(ctx context.Context, cfg Config, summaryMD string, s jobSettings) ([]actionItem, *LLMUsage, error) {
+	prompt := "從下面的會議摘要找出「待辦事項」（有人要做的後續行動）。只輸出一個 JSON 陣列，不要其他文字、不要 code fence：" +
+		`[{"text":"要做的事","owner":"負責人，摘要沒寫就省略","due":"期限 YYYY-MM-DD，摘要沒寫或無法確定就省略"}]。` +
+		"沒有待辦就輸出 []。不要編造摘要裡沒有的事。\n\n摘要：\n" + summaryMD
+	reply, usage, err := llmAsk(ctx, cfg, StepSummary, prompt, s.Plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	items, err := parseActions(reply)
+	return items, usage, err
+}
+
+// parseActions reads the JSON array out of an LLM reply (tolerates prose or a fence around it), dropping empty texts.
+func parseActions(reply string) ([]actionItem, error) {
+	r := stripFence(reply)
+	i, j := strings.IndexByte(r, '['), strings.LastIndexByte(r, ']')
+	if i < 0 || j < i {
+		return nil, fmt.Errorf("no JSON array in reply")
+	}
+	var items []actionItem
+	if err := json.Unmarshal([]byte(r[i:j+1]), &items); err != nil {
+		return nil, err
+	}
+	items = slices.DeleteFunc(items, func(a actionItem) bool { return strings.TrimSpace(a.Text) == "" })
+	return items, nil
 }
 
 // summaryPrompt fills the template and puts the user's preferences (non-empty parts only) before 逐字稿：.

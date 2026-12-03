@@ -559,3 +559,16 @@ routes' cases in `test/isolation.ts`.
 ### Runner
 A summary job carries `notes` and also appends them to `transcript` under a labelled block (`notesBlock`), so runners
 that only read `transcript` take them into account without an update.
+
+## Action items (待辦跨會議追蹤) — decided 2026-12-03
+
+Structured follow-ups pulled out of summaries, so open ones can be tracked across meetings.
+
+- Table `action_items(id, user_id, recording_id → recordings CASCADE, summary_id → summaries SET NULL, text, owner NULL, due NULL, done_at NULL, created_at)`, index `(user_id, done_at)` (migration 0015). `due` is `YYYY-MM-DD` or NULL; `owner` is free text.
+- Extraction is in the runner (option a, not Markdown parsing): after the summary succeeds, `extractActions` asks the LLM (same `llmAsk`, the summary text as input, not the transcript) for a JSON array `[{text, owner?, due?}]` and sends it with the result: `POST /api/runner/summaries/{id}/result` `{runner, content_md, action_items?}`. Why: the summary templates are user-editable Markdown with no fixed "Action items" heading, so a parser would be brittle; one extra short call is cheap. It is best effort: a failed extraction is logged and the summary still completes.
+- Worker (`saveActionItems`): `action_items` present (an array, `[]` = none) → delete the recording's open items (`done_at IS NULL`), insert the new ones. Done items are kept, so a regenerated summary may list a done item again as open (no dedupe; ponytail: match on normalised text if that gets noisy). Field absent (older runner, or extraction failed) → items untouched. Entries are validated: text 1-500 chars (else skipped), max 50 items, `due` not `YYYY-MM-DD` → NULL.
+- API (all scoped by `user_id`):
+  - `GET /api/action-items?open=1&folder=<id>` → `[{id, recording_id, summary_id, text, owner, due, done_at, created_at, recording_title, recording_date, folder_id}]`, newest first, max 500. `open=1` = not done; `folder` includes subfolders; trashed recordings are left out.
+  - `PATCH /api/action-items/:id` `{done?: boolean, text?: string}` (at least one) → the row. `done:true` sets `done_at` (kept if already set), `false` clears it. 404 for another user's item.
+  - `GET /api/recordings/:id` also returns `action_items: [{id, summary_id, text, owner, due, done_at, created_at}]`.
+- Not done (suggestion): there is no pre-meeting briefing yet. When one is added (or into Ask's step 1 index), feed it `GET /api/action-items?open=1` filtered by the same folder / the attendees' names in `owner`. Export / import (transfer) does not carry action items; a re-import has none until its summaries are regenerated.

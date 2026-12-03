@@ -1,3 +1,4 @@
+import { actionRoutes } from "./actions";
 import { askRoutes } from "./ask";
 import { verifyAccessJwt } from "./auth";
 import {
@@ -39,15 +40,16 @@ async function listPersons(env: Env, uid: number) {
 
 async function detail(env: Env, rid: number, uid: number) {
   const recording = await getRecording(env, rid, uid);
-  const [speakers, segments, summaries] = await env.DB.batch([
+  const [speakers, segments, summaries, actionItems] = await env.DB.batch([
     env.DB.prepare(`SELECT s.id, s.label, s.display_name, s.person_id, s.auto, s.embedding IS NOT NULL AS has_embedding, s.emb_model,
         CASE WHEN p.id IS NOT NULL THEN json_object('person_id', p.id, 'name', p.name, 'score', s.suggest_score) END AS suggest
       FROM speakers s LEFT JOIN people p ON p.id=s.suggest_person_id WHERE s.recording_id=? AND s.user_id=? ORDER BY s.id`).bind(rid, uid),
     env.DB.prepare(`SELECT id, start_ms, end_ms, speaker_id, text_raw, text_clean FROM segments WHERE recording_id=? AND user_id=? ORDER BY start_ms, id`).bind(rid, uid),
     env.DB.prepare(`SELECT * FROM summaries WHERE recording_id=? AND user_id=? ORDER BY id DESC`).bind(rid, uid),
+    env.DB.prepare(`SELECT id, summary_id, text, owner, due, done_at, created_at FROM action_items WHERE recording_id=? AND user_id=? ORDER BY id`).bind(rid, uid),
   ]);
   return {
-    recording, segments: segments.results, summaries: summaries.results,
+    recording, segments: segments.results, summaries: summaries.results, action_items: actionItems.results,
     speakers: (speakers.results as { suggest: string | null }[]).map((s) => ({ ...s, suggest: s.suggest ? JSON.parse(s.suggest) : null })),
   };
 }
@@ -404,6 +406,7 @@ export const routes: Route[] = [
   }],
 
   ...transferRoutes,
+  ...actionRoutes,
   ...askRoutes,
   ...vocabRoutes,
   ...shareRoutes,
