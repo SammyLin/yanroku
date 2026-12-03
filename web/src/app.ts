@@ -7,6 +7,7 @@ import {
 import { notify, pushEnabled } from "./push";
 import { listRunners, runnerRoutes } from "./runner";
 import { STT_LANGS, getSettings, parseSettings, putSettings } from "./settings";
+import { SHARE_PATH, parseNotes, sharePage, shareRoutes } from "./share";
 import { transferRoutes } from "./transfer";
 import { transferEnabled } from "./transfer-merge";
 import { enrol, isDefaultName, rematch, upsertPerson } from "./voice";
@@ -109,8 +110,9 @@ export const routes: Route[] = [
   ["GET", /^\/api\/recordings\/(\d+)$/, (_req, env, [rid], _u, _c, uid) => detail(env, id(rid), uid)],
 
   ["PATCH", /^\/api\/recordings\/(\d+)$/, async (req, env, [rid], _u, _c, uid) => {
-    const body = await readJSON<{ title?: unknown; folder_id?: unknown }>(req);
+    const body = await readJSON<{ title?: unknown; folder_id?: unknown; notes?: unknown }>(req);
     await getRecording(env, id(rid), uid);
+    if ("notes" in body) await env.DB.prepare(`UPDATE recordings SET notes=? WHERE id=? AND user_id=?`).bind(parseNotes(body.notes), id(rid), uid).run();
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (title) await env.DB.prepare(`UPDATE recordings SET title=? WHERE id=? AND user_id=?`).bind(title, id(rid), uid).run();
     if ("folder_id" in body) {
@@ -404,6 +406,7 @@ export const routes: Route[] = [
   ...transferRoutes,
   ...askRoutes,
   ...vocabRoutes,
+  ...shareRoutes,
   ...runnerRoutes,
 ];
 
@@ -446,6 +449,11 @@ export function createWorker<E extends Env = Env>(opts: WorkerOptions<E>): Expor
       // public: tells the clients how to sign in and which UI extensions to load
       if (url.pathname === "/api/config" && method === "GET")
         return Response.json({ auth_mode: "access", app_name: "Yanroku", extensions: [], transfer: transferEnabled(env), ...opts.config?.(env) });
+      // public: a share link (share.ts) is read by anyone who has it, signed in or not
+      const share = method === "GET" && SHARE_PATH.exec(url.pathname);
+      if (share) {
+        try { return await sharePage(env, share[1]); } catch (e) { return d1ErrorResponse(e, String(e)) ?? errorResponse(500, "share failed"); }
+      }
       const who = await opts.identify(req, env, url.pathname, ctx);
       if (who instanceof Response) return who;
       // CSRF: a session cookie may ride along on cross-site requests; the runner sends no Sec-Fetch-* headers

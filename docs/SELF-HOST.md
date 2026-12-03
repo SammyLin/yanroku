@@ -144,6 +144,7 @@ npx wrangler deploy --env mine
      - **你本人**：Action **Allow**，Include → Emails → `you@your-domain.com`
      - **runner**：Action **Service Auth**（不是 Allow），Include → Service Token → 選第 3 步的 token
    - Cookie settings：SameSite 設 **Lax**
+   - （選用）**分享連結**：要讓沒登入的人打開錄音的分享連結（`/s/…`，只給摘要、可選逐字稿），再加一個 Self-hosted application：domain 一樣、Path 填 `s/`，Policy 一條 Action **Bypass**、Include → Everyone。不加的話，分享連結只有通過 Access 的人打得開。
 5. **取 AUD**：打開剛建的 application → Overview / Basic information → **Application Audience (AUD) Tag**（64 個 hex 字元）。
 6. 把值填進你的 env：
 

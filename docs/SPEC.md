@@ -540,3 +540,22 @@ from `GET /api/recordings` and folder counts, never claimed by a runner, refused
 `node test/transfer.test.ts` (switch + merge rules), `node test/zip.test.ts`, `sh test/transfer.sh` (routes end to end
 on a Worker with and without the switch, then `public/transfer.js` export → import → interrupted → re-run), and the new
 routes' cases in `test/isolation.ts`.
+
+## Notes, summary edits, share links — decided 2026-12-03
+
+### Schema (migration 0013)
+`recordings.notes` (我的筆記, ≤ 20000 chars, NULL = none), `recordings.share_token` (unique, NULL = not shared),
+`recordings.share_transcript` (0/1), `summaries.edited_at` (set by a hand edit).
+
+### API (`web/src/share.ts`; notes in `app.ts` PATCH)
+- `PATCH /api/recordings/:id {notes}`: string (trimmed, "" → NULL) or null.
+- `PATCH /api/summaries/:id {content_md}`: a done summary only (else 409); sets `edited_at`.
+- `POST /api/recordings/:id/share {transcript?}`: turns the link on, keeping an existing token; `DELETE` turns it off.
+- `GET /s/<token>`: public, served by `createWorker` before `identify` (so every deployment gets it; self-host behind
+  Access needs a Bypass policy on `/s/`, docs/SELF-HOST.md §3). A standalone page without scripts (CSP `default-src
+  'none'`): title, date, the latest done summary, the transcript when `share_transcript`. Never the notes; 404 when off,
+  unknown or the recording is in the trash.
+
+### Runner
+A summary job carries `notes` and also appends them to `transcript` under a labelled block (`notesBlock`), so runners
+that only read `transcript` take them into account without an update.

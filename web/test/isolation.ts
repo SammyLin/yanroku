@@ -133,6 +133,21 @@ export async function runIsolation(o: IsolationOptions) {
     assert.deepEqual(t.map((r: { id: number }) => r.id), [recB], "Ask retrieval only reads the asker's recordings");
     await runner("POST", `/api/runner/asks/${askB}/result`, { ...R, answer_md: "B answer", sources: [recB] });
   }
+  // an ask in a folder: only that folder's recordings (and its subfolders') reach the runner; never another user's folder
+  await status(call(B, "POST", "/api/asks", { question: "in A's folder?", folder_id: fA }), 404, "B asks inside A's folder");
+  {
+    const fB = (await ok(call(B, "POST", "/api/folders", { name: "B-folder" }))).id;
+    const fB2 = (await ok(call(B, "POST", "/api/folders", { name: "B-sub", parent_id: fB }))).id;
+    const recB2 = await record(B, "b2.m4a", fB2, "in B's subfolder");
+    const askF = (await ok(call(B, "POST", "/api/asks", { question: "folder?", folder_id: fB }))).id;
+    const { job } = await runner("POST", "/api/runner/claim", { ...R, asks: true });
+    assert.equal(job.id, askF);
+    assert.deepEqual(job.index.map((r: { id: number }) => r.id), [recB2], "a folder ask indexes only that folder (subfolders included)");
+    const t = await runner("GET", `/api/runner/asks/${askF}/transcripts?runner=idor&ids=${recB},${recB2}`);
+    assert.deepEqual(t.map((r: { id: number }) => r.id), [recB2], "a folder ask reads only that folder's transcripts");
+    await runner("POST", `/api/runner/asks/${askF}/result`, { ...R, answer_md: "F answer", sources: [recB2] });
+    await ok(call(B, "PATCH", `/api/recordings/${recB2}`, { folder_id: null }));
+  }
 
   // ---- the matrix: [method, sample path, check]. Every route must be hit by at least one case.
   const notIn = (list: { id: number }[], idv: number, what: string) => assert.ok(!list.some((x) => x.id === idv), `${what} leaks A's row`);
@@ -182,6 +197,9 @@ export async function runIsolation(o: IsolationOptions) {
     ["GET", "/api/templates", () => ok(call(B, "GET", "/api/templates"))],
     n404("POST", `/api/recordings/${recA}/summaries`, { template_id: "meeting" }),
     n404("DELETE", `/api/summaries/${sumA}`),
+    n404("PATCH", `/api/summaries/${sumA}`, { content_md: "pwned" }),
+    n404("POST", `/api/recordings/${recA}/share`, { transcript: true }),
+    n404("DELETE", `/api/recordings/${recA}/share`),
     ["GET", "/api/folders", async () => notIn(await ok(call(B, "GET", "/api/folders")), fA, "folders")],
     ["POST", "/api/folders", async () => {
       await status(call(B, "POST", "/api/folders", { name: "sub", parent_id: fA }), 400, "B nests under A's folder");
@@ -281,6 +299,28 @@ export async function runIsolation(o: IsolationOptions) {
   // ---- no credentials → 401 (user and runner routes)
   await status(call(null, "GET", "/api/recordings"), 401, "no token");
   await status(call(null, "POST", "/api/runner/claim", R), 401, "no token on a runner route");
+
+  // ---- 我的筆記, edited summary and share link (share.ts): the public page shows the summary, never the notes; off → 404
+  {
+    await ok(call(A, "PATCH", `/api/recordings/${recA}`, { notes: "  A-private-note  " }));
+    assert.equal((await ok(call(A, "GET", `/api/recordings/${recA}`))).recording.notes, "A-private-note");
+    await status(call(A, "PATCH", `/api/recordings/${recA}`, { notes: 5 }), 400, "notes must be a string");
+    const edited = await ok(call(A, "PATCH", `/api/summaries/${sumA}`, { content_md: "# A summary\n- <b>x</b> **ok** [[1@00:05]]" }));
+    assert.ok(edited.edited_at);
+    const sh = await ok(call(A, "POST", `/api/recordings/${recA}/share`, {}));
+    assert.match(sh.share_token, /^[A-Za-z0-9_-]{24}$/);
+    assert.equal(sh.share_transcript, 0);
+    assert.equal((await ok(call(A, "POST", `/api/recordings/${recA}/share`, { transcript: true }))).share_token, sh.share_token, "token kept");
+    const pub = await call(null, "GET", `/s/${sh.share_token}`);
+    assert.equal(pub.status, 200);
+    assert.ok(pub.text.includes("<li>&lt;b&gt;x&lt;/b&gt; <b>ok</b></li>"), "summary rendered, HTML escaped, citation dropped");
+    assert.ok(!pub.text.includes("A-private-note"), "notes never shared");
+    await status(call(null, "GET", "/s/AAAAAAAAAAAAAAAAAAAAAAAA"), 404, "unknown share");
+    await ok(call(A, "DELETE", `/api/recordings/${recA}/share`));
+    await status(call(null, "GET", `/s/${sh.share_token}`), 404, "revoked share");
+    await ok(call(A, "PATCH", `/api/recordings/${recA}`, { notes: null }));
+    await ok(call(A, "PATCH", `/api/summaries/${sumA}`, { content_md: "# A summary" }));
+  }
 
   // ---- A re-reads everything: B's attempts changed nothing
   {

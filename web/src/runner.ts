@@ -4,6 +4,7 @@
 import { type Env, type Handler, HttpError, first, parseParts, partNumber, readJSON, runnerName, serveR2, splitFilename, retryIdempotent } from "./http";
 import { notifyJob } from "./push";
 import { getSettings } from "./settings";
+import { notesBlock } from "./share";
 import { parseTerms, queueScan, saveTerms, scanCandidates, scanJob } from "./vocab";
 import { LEGACY_MODEL, VOICE_MODEL, enrol, isDefaultName, isEmbModel, isEmbedding, rematch } from "./voice";
 
@@ -109,14 +110,19 @@ async function transcriptText(env: Env, rid: number) {
   return lines.join("\n");
 }
 
-// Ask step 1: one compact line per done recording of the asker; speakers = names that have segments, summary = start of the newest one.
-async function askIndex(env: Env, uid: number) {
+/** The ask's folder and its subfolders (NULL = every recording) as a condition on recordings r; the folder id is ?<p>. */
+const inAskFolder = (p: number) => `(?${p} IS NULL OR r.folder_id IN (WITH RECURSIVE f(id) AS (SELECT ?${p} UNION ALL
+  SELECT c.id FROM folders c JOIN f ON c.parent_id=f.id) SELECT id FROM f))`;
+
+// Ask step 1: one compact line per done recording of the asker (in the ask's folder, if any); speakers = names that have
+// segments, summary = start of the newest one.
+async function askIndex(env: Env, uid: number, folder: number | null) {
   const { results: recordings } = await retryIdempotent(() =>
     env.DB.prepare(`SELECT r.id, r.title, date(r.created_at, ${TZ}) AS date, r.duration_s,
       (SELECT substr(content_md, 1, 300) FROM summaries WHERE recording_id=r.id AND status='done' ORDER BY id DESC LIMIT 1) AS summary
-    FROM recordings r WHERE r.user_id=? AND r.deleted_at IS NULL AND r.status='done'
-    ORDER BY r.created_at DESC, r.id DESC LIMIT ?`)
-      .bind(uid, ASK_INDEX_LIMIT)
+    FROM recordings r WHERE r.user_id=?1 AND r.deleted_at IS NULL AND r.status='done' AND ${inAskFolder(3)}
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ?2`)
+      .bind(uid, ASK_INDEX_LIMIT, folder)
       .all<{ id: number; title: string; date: string; duration_s: number | null; summary: string | null }>()
   );
   if (!recordings.length) return [];
@@ -176,13 +182,13 @@ export const runnerRoutes: [string, RegExp, Handler][] = [
       const ask = body.asks !== true ? null : await retryIdempotent(() =>
         env.DB.prepare(`UPDATE asks SET status='running', runner=?1, lease_until=${LEASE}, error=NULL
           WHERE id=(SELECT id FROM asks WHERE status='queued' OR (${ACTIVE.asks} AND (lease_until < datetime('now') OR runner=?1)) ORDER BY id LIMIT 1)
-          RETURNING id, question, user_id`).bind(runner).first<{ id: number; question: string; user_id: number }>()
+          RETURNING id, question, user_id, folder_id`).bind(runner).first<{ id: number; question: string; user_id: number; folder_id: number | null }>()
       );
       if (ask) {
-        const { user_id, ...job } = ask;
+        const { user_id, folder_id, ...job } = ask;
         const { today } = (await retryIdempotent(() => env.DB.prepare(`SELECT date('now', ${TZ}) AS today`).first<{ today: string }>()))!;
         stage = "askIndex";
-        return { job: { kind: "ask", ...job, today, index: await askIndex(env, user_id) } };
+        return { job: { kind: "ask", ...job, today, index: await askIndex(env, user_id, folder_id) } };
       }
       // a runner works one job at a time, so a job still leased to this runner is left over from its previous run
       // one UPDATE…RETURNING per table: D1 runs statements serially, so two runners can never get the same row
@@ -218,7 +224,8 @@ export const runnerRoutes: [string, RegExp, Handler][] = [
       const { about, content_focus, instructions, me, vocab } = await retryIdempotent(() => getSettings(env, user_id));
       const meName = me === null ? null : (await retryIdempotent(() => env.DB.prepare(`SELECT name FROM people WHERE id=? AND user_id=?`).bind(me, user_id).first<{ name: string }>()))?.name ?? null;
       stage = "transcript";
-      return { job: { kind: "summary", ...job, transcript: await transcriptText(env, sum.recording_id),
+      const notes = (await retryIdempotent(() => env.DB.prepare(`SELECT notes FROM recordings WHERE id=?`).bind(sum.recording_id).first<{ notes: string | null }>()))?.notes ?? null;
+      return { job: { kind: "summary", ...job, transcript: await transcriptText(env, sum.recording_id) + notesBlock(notes), notes,
         settings: { about, content_focus, instructions, me: meName, vocab } } };
     } catch (e) {
       console.error("POST /api/runner/claim", `stage=${stage}`, e);
@@ -415,10 +422,11 @@ export const runnerRoutes: [string, RegExp, Handler][] = [
     const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
     if (!ids.length || ids.length > 20 || !ids.every(Number.isInteger)) throw new HttpError(400, "ids: 1-20 comma-separated recording ids");
     await hold(env, "asks", id(aid), runnerName({ runner: url.searchParams.get("runner") }));
-    // only the asker's recordings
-    const { results } = await env.DB.prepare(`SELECT id, title, date(created_at, ${TZ}) AS date FROM recordings
-      WHERE id IN (SELECT value FROM json_each(?1)) AND user_id=(SELECT user_id FROM asks WHERE id=?2) AND deleted_at IS NULL AND status='done'`)
-      .bind(JSON.stringify(ids), id(aid))
+    // only the asker's recordings, in the ask's folder if it has one
+    const { results } = await env.DB.prepare(`SELECT r.id, r.title, date(r.created_at, ${TZ}) AS date FROM recordings r
+      WHERE r.id IN (SELECT value FROM json_each(?1)) AND r.user_id=(SELECT user_id FROM asks WHERE id=?2) AND r.deleted_at IS NULL
+        AND r.status='done' AND ${inAskFolder(3)}`)
+      .bind(JSON.stringify(ids), id(aid), (await env.DB.prepare(`SELECT folder_id FROM asks WHERE id=?`).bind(id(aid)).first<{ folder_id: number | null }>())?.folder_id ?? null)
       .all<{ id: number; title: string; date: string }>();
     const byId = new Map(results.map((r) => [r.id, r]));
     const rows = ids.flatMap((i) => byId.get(i) ?? []);
