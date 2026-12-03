@@ -87,3 +87,16 @@ func TestBuildCleanupPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestParseActions(t *testing.T) {
+	got, err := parseActions("好的：\n```json\n[{\"text\":\"寄報價\",\"owner\":\"志明\",\"due\":\"2026-12-10\"},{\"text\":\" \"},{\"text\":\"訂場地\"}]\n```")
+	if err != nil || len(got) != 2 || got[0].Owner != "志明" || got[0].Due != "2026-12-10" || got[1].Text != "訂場地" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if got, err := parseActions("[]"); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %+v, %v", got, err)
+	}
+	if _, err := parseActions("沒有待辦"); err == nil {
+		t.Fatal("want error without an array")
+	}
+}

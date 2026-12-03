@@ -179,7 +179,17 @@ func runJob(stop context.Context, cfg Config, c *client, j *job) {
 			if usage != nil {
 				t.recordUsage(ctx, StepSummary, usage)
 			}
-			return t.post(ctx, "result", map[string]any{"content_md": md}, nil)
+			body := map[string]any{"content_md": md}
+			// best effort: a failed extraction must not fail the summary. Without the field the Worker keeps the old items.
+			if items, u, err := extractActions(ctx, cfg, md, t.Settings); err != nil {
+				slog.Warn("action items", "id", t.ID, "err", err)
+			} else {
+				if u != nil {
+					t.recordUsage(ctx, StepSummary, u)
+				}
+				body["action_items"] = items // [] (parseActions never returns nil) = "none": replaces the old open ones
+			}
+			return t.post(ctx, "result", body, nil)
 		})
 	case "ask":
 		err = safely(func() error { return answer(ctx, cfg, t) })

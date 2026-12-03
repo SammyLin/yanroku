@@ -540,3 +540,35 @@ from `GET /api/recordings` and folder counts, never claimed by a runner, refused
 `node test/transfer.test.ts` (switch + merge rules), `node test/zip.test.ts`, `sh test/transfer.sh` (routes end to end
 on a Worker with and without the switch, then `public/transfer.js` export → import → interrupted → re-run), and the new
 routes' cases in `test/isolation.ts`.
+
+## Notes, summary edits, share links — decided 2026-12-03
+
+### Schema (migration 0013)
+`recordings.notes` (我的筆記, ≤ 20000 chars, NULL = none), `recordings.share_token` (unique, NULL = not shared),
+`recordings.share_transcript` (0/1), `summaries.edited_at` (set by a hand edit).
+
+### API (`web/src/share.ts`; notes in `app.ts` PATCH)
+- `PATCH /api/recordings/:id {notes}`: string (trimmed, "" → NULL) or null.
+- `PATCH /api/summaries/:id {content_md}`: a done summary only (else 409); sets `edited_at`.
+- `POST /api/recordings/:id/share {transcript?}`: turns the link on, keeping an existing token; `DELETE` turns it off.
+- `GET /s/<token>`: public, served by `createWorker` before `identify` (so every deployment gets it; self-host behind
+  Access needs a Bypass policy on `/s/`, docs/SELF-HOST.md §3). A standalone page without scripts (CSP `default-src
+  'none'`): title, date, the latest done summary, the transcript when `share_transcript`. Never the notes; 404 when off,
+  unknown or the recording is in the trash.
+
+### Runner
+A summary job carries `notes` and also appends them to `transcript` under a labelled block (`notesBlock`), so runners
+that only read `transcript` take them into account without an update.
+
+## Action items (待辦跨會議追蹤) — decided 2026-12-03
+
+Structured follow-ups pulled out of summaries, so open ones can be tracked across meetings.
+
+- Table `action_items(id, user_id, recording_id → recordings CASCADE, summary_id → summaries SET NULL, text, owner NULL, due NULL, done_at NULL, created_at)`, index `(user_id, done_at)` (migration 0015). `due` is `YYYY-MM-DD` or NULL; `owner` is free text.
+- Extraction is in the runner (option a, not Markdown parsing): after the summary succeeds, `extractActions` asks the LLM (same `llmAsk`, the summary text as input, not the transcript) for a JSON array `[{text, owner?, due?}]` and sends it with the result: `POST /api/runner/summaries/{id}/result` `{runner, content_md, action_items?}`. Why: the summary templates are user-editable Markdown with no fixed "Action items" heading, so a parser would be brittle; one extra short call is cheap. It is best effort: a failed extraction is logged and the summary still completes.
+- Worker (`saveActionItems`): `action_items` present (an array, `[]` = none) → delete the recording's open items (`done_at IS NULL`), insert the new ones. Done items are kept, so a regenerated summary may list a done item again as open (no dedupe; ponytail: match on normalised text if that gets noisy). Field absent (older runner, or extraction failed) → items untouched. Entries are validated: text 1-500 chars (else skipped), max 50 items, `due` not `YYYY-MM-DD` → NULL.
+- API (all scoped by `user_id`):
+  - `GET /api/action-items?open=1&folder=<id>` → `[{id, recording_id, summary_id, text, owner, due, done_at, created_at, recording_title, recording_date, folder_id}]`, newest first, max 500. `open=1` = not done; `folder` includes subfolders; trashed recordings are left out.
+  - `PATCH /api/action-items/:id` `{done?: boolean, text?: string}` (at least one) → the row. `done:true` sets `done_at` (kept if already set), `false` clears it. 404 for another user's item.
+  - `GET /api/recordings/:id` also returns `action_items: [{id, summary_id, text, owner, due, done_at, created_at}]`.
+- Not done (suggestion): there is no pre-meeting briefing yet. When one is added (or into Ask's step 1 index), feed it `GET /api/action-items?open=1` filtered by the same folder / the attendees' names in `owner`. Export / import (transfer) does not carry action items; a re-import has none until its summaries are regenerated.

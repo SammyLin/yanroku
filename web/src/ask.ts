@@ -13,14 +13,17 @@ const getAsk = (env: Env, aid: number, uid: number) =>
 
 export const askRoutes: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/asks$/, async (req, env, _p, _u, _c, uid) => {
-    const body = await readJSON<{ question?: unknown }>(req);
+    const body = await readJSON<{ question?: unknown; folder_id?: unknown }>(req);
     const q = typeof body.question === "string" ? body.question.trim() : "";
     if (!q || [...q].length > 1000) throw new HttpError(400, "question must be 1-1000 characters");
-    return first(env.DB.prepare(`INSERT INTO asks(question, user_id) VALUES(?, ?) RETURNING id`).bind(q, uid));
+    const folder = body.folder_id ?? null;
+    if (folder !== null && !Number.isInteger(folder)) throw new HttpError(400, "folder_id must be an integer or null");
+    if (folder !== null) await first(env.DB.prepare(`SELECT 1 FROM folders WHERE id=? AND user_id=?`).bind(folder, uid), "folder not found");
+    return first(env.DB.prepare(`INSERT INTO asks(question, user_id, folder_id) VALUES(?, ?, ?) RETURNING id`).bind(q, uid, folder));
   }],
 
   ["GET", /^\/api\/asks$/, async (_req, env, _p, _u, _c, uid) => {
-    const { results } = await env.DB.prepare(`SELECT id, question, status, created_at, substr(answer_md, 1, 400) AS answer
+    const { results } = await env.DB.prepare(`SELECT id, question, status, created_at, folder_id, substr(answer_md, 1, 400) AS answer
       FROM asks WHERE user_id=? ORDER BY id DESC LIMIT 50`).bind(uid).all<{ answer: string | null }>();
     return results.map(({ answer, ...a }) => ({ ...a, preview: preview(answer) }));
   }],

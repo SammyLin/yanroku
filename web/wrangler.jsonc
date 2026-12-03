@@ -4,7 +4,7 @@
   "name": "noteapp",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-30",
-  "assets": { "directory": "public", "run_worker_first": ["/api/*", "/media/*"] },
+  "assets": { "directory": "public", "run_worker_first": ["/api/*", "/media/*", "/s/*"] },
   // D1 `noteapp` and R2 `noteapp-audio` keep their pre-rename names (Cloudflare cannot rename them in place).
   "d1_databases": [
     { "binding": "DB", "database_name": "noteapp", "database_id": "9642be67-5d23-4ba4-a8f7-6b3e2a5829b0", "migrations_dir": "migrations" }

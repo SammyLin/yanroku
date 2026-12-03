@@ -1,3 +1,4 @@
+import { actionRoutes } from "./actions";
 import { askRoutes } from "./ask";
 import { verifyAccessJwt } from "./auth";
 import {
@@ -7,6 +8,7 @@ import {
 import { notify, pushEnabled } from "./push";
 import { listRunners, runnerRoutes } from "./runner";
 import { STT_LANGS, getSettings, parseSettings, putSettings } from "./settings";
+import { SHARE_PATH, parseNotes, sharePage, shareRoutes } from "./share";
 import { transferRoutes } from "./transfer";
 import { transferEnabled } from "./transfer-merge";
 import { enrol, isDefaultName, rematch, upsertPerson } from "./voice";
@@ -38,15 +40,16 @@ async function listPersons(env: Env, uid: number) {
 
 async function detail(env: Env, rid: number, uid: number) {
   const recording = await getRecording(env, rid, uid);
-  const [speakers, segments, summaries] = await env.DB.batch([
+  const [speakers, segments, summaries, actionItems] = await env.DB.batch([
     env.DB.prepare(`SELECT s.id, s.label, s.display_name, s.person_id, s.auto, s.embedding IS NOT NULL AS has_embedding, s.emb_model,
         CASE WHEN p.id IS NOT NULL THEN json_object('person_id', p.id, 'name', p.name, 'score', s.suggest_score) END AS suggest
       FROM speakers s LEFT JOIN people p ON p.id=s.suggest_person_id WHERE s.recording_id=? AND s.user_id=? ORDER BY s.id`).bind(rid, uid),
     env.DB.prepare(`SELECT id, start_ms, end_ms, speaker_id, text_raw, text_clean FROM segments WHERE recording_id=? AND user_id=? ORDER BY start_ms, id`).bind(rid, uid),
     env.DB.prepare(`SELECT * FROM summaries WHERE recording_id=? AND user_id=? ORDER BY id DESC`).bind(rid, uid),
+    env.DB.prepare(`SELECT id, summary_id, text, owner, due, done_at, created_at FROM action_items WHERE recording_id=? AND user_id=? ORDER BY id`).bind(rid, uid),
   ]);
   return {
-    recording, segments: segments.results, summaries: summaries.results,
+    recording, segments: segments.results, summaries: summaries.results, action_items: actionItems.results,
     speakers: (speakers.results as { suggest: string | null }[]).map((s) => ({ ...s, suggest: s.suggest ? JSON.parse(s.suggest) : null })),
   };
 }
@@ -109,8 +112,9 @@ export const routes: Route[] = [
   ["GET", /^\/api\/recordings\/(\d+)$/, (_req, env, [rid], _u, _c, uid) => detail(env, id(rid), uid)],
 
   ["PATCH", /^\/api\/recordings\/(\d+)$/, async (req, env, [rid], _u, _c, uid) => {
-    const body = await readJSON<{ title?: unknown; folder_id?: unknown }>(req);
+    const body = await readJSON<{ title?: unknown; folder_id?: unknown; notes?: unknown }>(req);
     await getRecording(env, id(rid), uid);
+    if ("notes" in body) await env.DB.prepare(`UPDATE recordings SET notes=? WHERE id=? AND user_id=?`).bind(parseNotes(body.notes), id(rid), uid).run();
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (title) await env.DB.prepare(`UPDATE recordings SET title=? WHERE id=? AND user_id=?`).bind(title, id(rid), uid).run();
     if ("folder_id" in body) {
@@ -402,8 +406,10 @@ export const routes: Route[] = [
   }],
 
   ...transferRoutes,
+  ...actionRoutes,
   ...askRoutes,
   ...vocabRoutes,
+  ...shareRoutes,
   ...runnerRoutes,
 ];
 
@@ -446,6 +452,11 @@ export function createWorker<E extends Env = Env>(opts: WorkerOptions<E>): Expor
       // public: tells the clients how to sign in and which UI extensions to load
       if (url.pathname === "/api/config" && method === "GET")
         return Response.json({ auth_mode: "access", app_name: "Yanroku", extensions: [], transfer: transferEnabled(env), ...opts.config?.(env) });
+      // public: a share link (share.ts) is read by anyone who has it, signed in or not
+      const share = method === "GET" && SHARE_PATH.exec(url.pathname);
+      if (share) {
+        try { return await sharePage(env, share[1]); } catch (e) { return d1ErrorResponse(e, String(e)) ?? errorResponse(500, "share failed"); }
+      }
       const who = await opts.identify(req, env, url.pathname, ctx);
       if (who instanceof Response) return who;
       // CSRF: a session cookie may ride along on cross-site requests; the runner sends no Sec-Fetch-* headers
