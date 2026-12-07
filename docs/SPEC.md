@@ -455,8 +455,8 @@ Cross-recording Q&A: the user asks「志明上個月答應了什麼？」and get
 
 ### Runner (`runner/ask.go`)
 1. Prompt with today's date, the question and the index (one JSON line per recording) → LLM returns a JSON array of ≤ 8 ids, most relevant first. `parsePicked` takes the first JSON array in the reply (fences/prose tolerated; numbers, numeric strings or `{id}` objects), keeps only index ids, dedupes, caps at 8.
-2. Fetch those transcripts; `fitBudget` keeps them in relevance order within 150k chars (CJK ≈ 1 token/char, stays inside a 200k-token context; dropped ids are logged; a single over-long first transcript is cut). Prompt: answer only from the transcripts, cite `[[<recording_id>@mm:ss]]` (or `h:mm:ss`) right after each claim, answer in the question's language, say plainly when not found. Nothing picked → step 2 still runs with "no relevant recordings" so the "not found" reply is in the question's language.
-3. Post `answer_md` (fence-stripped) and `sources` = transcripts actually used.
+2. Fetch those transcripts; `fitBudget` keeps them in relevance order within 150k chars (CJK ≈ 1 token/char, stays inside a 200k-token context; dropped ids are logged; a single over-long first transcript is cut). Prompt: answer only from the transcripts, cite `[[<recording_id>@mm:ss]]` (or `h:mm:ss`) right after each claim, answer in the question's language, say plainly when not found. Nothing picked → no LLM call: `answer_md` is a fixed "not found" line in the question's script (`notFound`: kana → ja, Han → zh-TW, else en), `sources` = [].
+3. Post `answer_md` (fence-stripped, citations checked, see "Accuracy guards") and `sources` = transcripts actually used.
 
 ### UI
 - Sidebar「問問看」(message-circle-question icon) under 全部; route `#/ask[/<id>]`. The library pane lists past asks (newest first, status badge, answer preview); main has the question box (Enter sends, Shift+Enter newline), example questions, and the selected ask: question, date, then 排隊中 (with the no-runner notice) / 思考中 / error + 重試 / the answer, plus「參考錄音」chips. Polls every 3 s while any ask is queued/running.
@@ -572,3 +572,12 @@ Structured follow-ups pulled out of summaries, so open ones can be tracked acros
   - `PATCH /api/action-items/:id` `{done?: boolean, text?: string}` (at least one) → the row. `done:true` sets `done_at` (kept if already set), `false` clears it. 404 for another user's item.
   - `GET /api/recordings/:id` also returns `action_items: [{id, summary_id, text, owner, due, done_at, created_at}]`.
 - Not done (suggestion): there is no pre-meeting briefing yet. When one is added (or into Ask's step 1 index), feed it `GET /api/action-items?open=1` filtered by the same folder / the attendees' names in `owner`. Export / import (transfer) does not carry action items; a re-import has none until its summaries are regenerated.
+
+## Accuracy guards (`runner/guard.go`) — decided 2026-12-07
+Program-only checks on LLM output, step 1 of the accuracy plan (step 2: an eval set + CI gate; step 3: a model verifier and feedback). No extra model calls.
+- Ask citations (`checkCitations`): a `[[id@mm:ss]]` is kept only when `id` is one of the transcripts read and the time is within 5 s of a line start; others are dropped (logged with the count).
+- Ask with nothing picked: fixed "not found" reply, no LLM call (see Ask step 2).
+- Summary numbers (`ungroundedNumbers`): digit numbers in the summary (citations left out) that the transcript never says are logged. Log only: 三千 vs 3,000 is reported too.
+- Action item owners (`knownOwner`): a name is kept when the transcript mentions it (speaker names are on every line), or it is 我 / the user's `me` name; owner becomes empty otherwise (e.g. 未指定, a guessed name).
+- Cleanup drift (`drifted`): a proofread line whose letter+digit count fell below 60% or rose above 150% of the raw line (raw ≥ 10) is a rewrite; the raw line is kept.
+- Not yet: summary citations `[[id@mm:ss]]` per point. The web summary view and the iOS app render summaries without citation chips, so the template asks for them only once those clients do.

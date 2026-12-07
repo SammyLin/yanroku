@@ -366,6 +366,10 @@ func cleanup(ctx context.Context, cfg Config, t *task, rows []segRow) error {
 		items := []map[string]any{}
 		for k := range batch {
 			if s, ok := fixed[batch[k].id]; ok {
+				if drifted(batch[k].text, s) { // rewritten, not proofread: keep the raw line
+					slog.Warn("cleanup: kept the raw line, the fix changed too much", "recording", t.ID, "segment", batch[k].id)
+					continue
+				}
 				batch[k].text = s
 				items = append(items, map[string]any{"id": batch[k].id, "text_clean": s})
 			}

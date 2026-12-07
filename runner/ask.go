@@ -106,6 +106,9 @@ func answer(ctx context.Context, cfg Config, t *task) error {
 		}
 	}
 
+	if len(docs) == 0 { // nothing to ground an answer in: say so without asking the LLM
+		return t.post(ctx, "result", map[string]any{"answer_md": notFound(t.Question), "sources": []int64{}}, nil)
+	}
 	reply, usage, err := llmAsk(ctx, cfg, StepAsk, answerPrompt(t.Question, t.Today, docs), t.Settings.Plan)
 	if err != nil {
 		return err
@@ -113,11 +116,15 @@ func answer(ctx context.Context, cfg Config, t *task) error {
 	if usage != nil {
 		t.recordUsage(ctx, StepAsk, usage)
 	}
-	sources := make([]int64, 0, len(docs)) // [] rather than null when nothing was relevant
+	md, dropped := checkCitations(stripFence(reply), lineStarts(docs))
+	if dropped > 0 {
+		slog.Warn("ask: dropped citations that match no transcript line", "ask", t.ID, "dropped", dropped)
+	}
+	sources := make([]int64, 0, len(docs))
 	for _, d := range docs {
 		sources = append(sources, d.ID)
 	}
-	return t.post(ctx, "result", map[string]any{"answer_md": stripFence(reply), "sources": sources}, nil)
+	return t.post(ctx, "result", map[string]any{"answer_md": md, "sources": sources}, nil)
 }
 
 func answerPrompt(question, today string, docs []askDoc) string {

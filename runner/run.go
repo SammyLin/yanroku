@@ -179,6 +179,9 @@ func runJob(stop context.Context, cfg Config, c *client, j *job) {
 			if usage != nil {
 				t.recordUsage(ctx, StepSummary, usage)
 			}
+			if nums := ungroundedNumbers(md, t.Transcript); len(nums) > 0 {
+				slog.Warn("summary: numbers the transcript never says", "id", t.ID, "numbers", nums)
+			}
 			body := map[string]any{"content_md": md}
 			// best effort: a failed extraction must not fail the summary. Without the field the Worker keeps the old items.
 			if items, u, err := extractActions(ctx, cfg, md, t.Settings); err != nil {
@@ -186,6 +189,9 @@ func runJob(stop context.Context, cfg Config, c *client, j *job) {
 			} else {
 				if u != nil {
 					t.recordUsage(ctx, StepSummary, u)
+				}
+				for i := range items {
+					items[i].Owner = knownOwner(items[i].Owner, t.Transcript, t.Settings.Me)
 				}
 				body["action_items"] = items // [] (parseActions never returns nil) = "none": replaces the old open ones
 			}
