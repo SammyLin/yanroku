@@ -1,15 +1,16 @@
 package main
 
 import (
+	"slices"
 	"testing"
 )
 
 func TestSelectModel(t *testing.T) {
 	cfg := Config{
-		OpenRouterCleanup: "openai/gpt-5.6-luna",
-		OpenRouterTitle:   "openai/gpt-5.6-luna",
-		OpenRouterSummary: "openai/gpt-5.6-luna",
-		OpenRouterAsk:     "openai/gpt-5.6-luna",
+		OpenRouterCleanup: "openai/gpt-6-luna",
+		OpenRouterTitle:   "openai/gpt-6-luna",
+		OpenRouterSummary: "openai/gpt-6-luna",
+		OpenRouterAsk:     "openai/gpt-6-luna",
 		OpenRouterVocab:   "vocab/model",
 	}
 
@@ -19,18 +20,18 @@ func TestSelectModel(t *testing.T) {
 		planOverride *string
 		want         string
 	}{
-		{"cleanup default", StepCleanup, nil, "openai/gpt-5.6-luna"},
-		{"title default", StepTitle, nil, "openai/gpt-5.6-luna"},
-		{"summary default", StepSummary, nil, "openai/gpt-5.6-luna"},
-		{"ask default", StepAsk, nil, "openai/gpt-5.6-luna"},
-		{"summary free plan", StepSummary, strPtr("free"), "openai/gpt-5.6-luna"},
+		{"cleanup default", StepCleanup, nil, "openai/gpt-6-luna"},
+		{"title default", StepTitle, nil, "openai/gpt-6-luna"},
+		{"summary default", StepSummary, nil, "openai/gpt-6-luna"},
+		{"ask default", StepAsk, nil, "openai/gpt-6-luna"},
+		{"summary free plan", StepSummary, strPtr("free"), "openai/gpt-6-luna"},
 		{"summary pro plan", StepSummary, strPtr("pro"), "anthropic/claude-sonnet-5.5"},
-		{"cleanup ignores plan", StepCleanup, strPtr("pro"), "openai/gpt-5.6-luna"},
-		{"title ignores plan", StepTitle, strPtr("pro"), "openai/gpt-5.6-luna"},
-		{"ask ignores plan", StepAsk, strPtr("pro"), "openai/gpt-5.6-luna"},
+		{"cleanup ignores plan", StepCleanup, strPtr("pro"), "openai/gpt-6-luna"},
+		{"title ignores plan", StepTitle, strPtr("pro"), "openai/gpt-6-luna"},
+		{"ask ignores plan", StepAsk, strPtr("pro"), "openai/gpt-6-luna"},
 		{"vocab default", StepVocab, nil, "vocab/model"},
 		{"vocab ignores plan", StepVocab, strPtr("pro"), "vocab/model"},
-		{"summary unknown plan", StepSummary, strPtr("enterprise"), "openai/gpt-5.6-luna"},
+		{"summary unknown plan", StepSummary, strPtr("enterprise"), "openai/gpt-6-luna"},
 	}
 
 	for _, tt := range tests {
@@ -46,7 +47,7 @@ func TestSelectModel(t *testing.T) {
 // TestProSummaryOverridesDefault verifies that Pro plan summary uses Sonnet even though the default is Luna.
 func TestProSummaryOverridesDefault(t *testing.T) {
 	cfg := Config{
-		OpenRouterSummary: "openai/gpt-5.6-luna", // Default is Luna
+		OpenRouterSummary: "openai/gpt-6-luna", // Default is Luna
 	}
 
 	freePlan := "free"
@@ -54,8 +55,8 @@ func TestProSummaryOverridesDefault(t *testing.T) {
 
 	// Free plan should use the default (Luna)
 	freeModel := selectModel(cfg, StepSummary, &freePlan)
-	if freeModel != "openai/gpt-5.6-luna" {
-		t.Errorf("Free plan summary = %v, want openai/gpt-5.6-luna", freeModel)
+	if freeModel != "openai/gpt-6-luna" {
+		t.Errorf("Free plan summary = %v, want openai/gpt-6-luna", freeModel)
 	}
 
 	// Pro plan should override to Sonnet, ignoring the default
@@ -66,14 +67,14 @@ func TestProSummaryOverridesDefault(t *testing.T) {
 
 	// No plan should fall back to default
 	noModel := selectModel(cfg, StepSummary, nil)
-	if noModel != "openai/gpt-5.6-luna" {
-		t.Errorf("No plan summary = %v, want openai/gpt-5.6-luna (default)", noModel)
+	if noModel != "openai/gpt-6-luna" {
+		t.Errorf("No plan summary = %v, want openai/gpt-6-luna (default)", noModel)
 	}
 }
 
 func TestOpenRouterVocabEnv(t *testing.T) {
 	t.Setenv("OPENROUTER_VOCAB", "")
-	if got := selectModel(loadConfig(), StepVocab, nil); got != "openai/gpt-5.6-luna" {
+	if got := selectModel(loadConfig(), StepVocab, nil); got != "openai/gpt-6-luna" {
 		t.Errorf("default vocab model = %q", got)
 	}
 	t.Setenv("OPENROUTER_VOCAB", "acme/vocab-1")
@@ -84,4 +85,13 @@ func TestOpenRouterVocabEnv(t *testing.T) {
 
 func strPtr(s string) *string {
 	return &s
+}
+
+func TestProviderPrefs(t *testing.T) {
+	if got := providerPrefs("openai/gpt-6-luna").Only; !slices.Equal(got, []string{"openai", "azure", "amazon-bedrock"}) {
+		t.Errorf("openai only = %v", got)
+	}
+	if got := providerPrefs("anthropic/claude-sonnet-5.5"); got.Only != nil || got.DataCollection != "deny" {
+		t.Errorf("anthropic prefs = %+v", got)
+	}
 }

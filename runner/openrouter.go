@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -27,7 +28,18 @@ type openRouterMessage struct {
 }
 
 type openRouterProviderPrefs struct {
-	DataCollection string `json:"data_collection"`
+	DataCollection string   `json:"data_collection"`
+	Only           []string `json:"only,omitempty"`
+}
+
+// providerPrefs keeps OpenAI models on the providers the Cloud privacy policy lists
+// (OpenRouter also serves them from Google Vertex).
+func providerPrefs(model string) *openRouterProviderPrefs {
+	p := &openRouterProviderPrefs{DataCollection: "deny"}
+	if strings.HasPrefix(model, "openai/") {
+		p.Only = []string{"openai", "azure", "amazon-bedrock"}
+	}
+	return p
 }
 
 type openRouterResponse struct {
@@ -68,7 +80,7 @@ func openRouterAsk(ctx context.Context, cfg Config, model, prompt string) (strin
 			{Role: "system", Content: "You are a precise assistant for a voice-notes app. Follow the user's formatting instructions exactly."},
 			{Role: "user", Content: prompt},
 		},
-		Provider: &openRouterProviderPrefs{DataCollection: "deny"},
+		Provider: providerPrefs(model),
 	}
 
 	body, err := json.Marshal(reqBody)
