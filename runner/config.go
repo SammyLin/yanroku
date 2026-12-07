@@ -65,11 +65,11 @@ func loadConfig() Config {
 
 		LLMProvider:       cmp.Or(os.Getenv("LLM_PROVIDER"), "acp"),
 		OpenRouterAPIKey:  os.Getenv("OPENROUTER_API_KEY"),
-		OpenRouterCleanup: cmp.Or(os.Getenv("OPENROUTER_CLEANUP"), "openai/gpt-5.6-luna"),
-		OpenRouterTitle:   cmp.Or(os.Getenv("OPENROUTER_TITLE"), "openai/gpt-5.6-luna"),
-		OpenRouterSummary: cmp.Or(os.Getenv("OPENROUTER_SUMMARY"), "openai/gpt-5.6-luna"),
-		OpenRouterAsk:     cmp.Or(os.Getenv("OPENROUTER_ASK"), "openai/gpt-5.6-luna"),
-		OpenRouterVocab:   cmp.Or(os.Getenv("OPENROUTER_VOCAB"), "openai/gpt-5.6-luna"),
+		OpenRouterCleanup: cmp.Or(os.Getenv("OPENROUTER_CLEANUP"), "openai/gpt-6-luna"),
+		OpenRouterTitle:   cmp.Or(os.Getenv("OPENROUTER_TITLE"), "openai/gpt-6-luna"),
+		OpenRouterSummary: cmp.Or(os.Getenv("OPENROUTER_SUMMARY"), "openai/gpt-6-luna"),
+		OpenRouterAsk:     cmp.Or(os.Getenv("OPENROUTER_ASK"), "openai/gpt-6-luna"),
+		OpenRouterVocab:   cmp.Or(os.Getenv("OPENROUTER_VOCAB"), "openai/gpt-6-luna"),
 
 		APIBase:            strings.TrimSpace(os.Getenv("API_BASE")),
 		AccessClientID:     os.Getenv("CF_ACCESS_CLIENT_ID"),

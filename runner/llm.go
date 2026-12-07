@@ -85,7 +85,7 @@ func selectModel(cfg Config, step LLMStep, planOverride *string) string {
 	if step == StepSummary && planOverride != nil {
 		switch *planOverride {
 		case "free":
-			return "openai/gpt-5.6-luna"
+			return "openai/gpt-6-luna"
 		case "pro":
 			return "anthropic/claude-sonnet-5.5"
 		}
