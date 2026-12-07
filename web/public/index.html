@@ -1597,7 +1597,7 @@ function renderSummaries(){
           try{await api(`/api/summaries/${s.id}`,{method:'DELETE'});S.d.summaries=S.d.summaries.filter(x=>x.id!==s.id);renderSummaries();loadList()}catch(e){fail(e)}}},icon('trash')))),
       busy?h('p',{class:'muted',text:s.status==='queued'?(noRunner()?tr('排隊中。')+NO_RUNNER:tr('排隊中…')):tr('產生中，請稍候…')}):
       s.status==='error'?h('p',{class:'notice error',text:s.error||tr('產生失敗')}):
-      s.content_md?renderMd(s.content_md):null);
+      s.content_md?renderAnswer(s.content_md,new Map([[S.d.recording.id,S.d.recording]])):null);
   }):[h('p',{class:'muted',text:tr('還沒有摘要。')})]));
 }
 
