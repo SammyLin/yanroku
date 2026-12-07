@@ -18,7 +18,8 @@ External tools: `ffmpeg`, `whisper-cli` (brew whisper-cpp, Metal GPU).
 | `db.go` | Open SQLite (`DATA_DIR/noteapp.db`, WAL, foreign_keys, busy_timeout 5000), schema init, `*sql.DB` shared (safe across goroutines; `SetMaxOpenConns(1)` acceptable). |
 | `api.go` | HTTP handlers, `//go:embed static` UI, `/media/{id}` via `http.ServeFile` (Range). |
 | `worker.go` | Single worker goroutine: queue polling, startup reset, runs `process` / `summarize`. |
-| `pipeline.go` | `process(ctx, id)`: ffmpeg, STT, diarize, merge, cleanup, title. `summarize(...)`. Templates, languages, prompts. |
+| `pipeline.go` | `process(ctx, id)`: ffmpeg, STT, diarize, merge, cleanup, title. `summarize(...)`. Templates, languages. |
+| `prompts.go`, `prompts/*.md` | Every LLM prompt, one Markdown file each, embedded at build time. Version = `<name>@<first 8 hex of SHA-256>`; each LLM call reports it with its usage (`prompt`). |
 | `stt.go` | `type Segment struct{Start, End float64; Text string}`; `transcribeLocal(ctx, wav) ([]Segment, error)` (whisper-cli) and `transcribeGroq(ctx, wav) ([]Segment, error)`; selected by `STT_PROVIDER`. |
 | `diarize.go` | `diarize(wavPath string) ([]Turn, error)` with `Turn{Start, End float64; Speaker int}` via sherpa-onnx; `assignSpeakers(segs, turns)`. |
 | `models.go` | `downloadModels`: whisper ggml + sherpa-onnx diarization models, skip if present, download to tmp then rename. |

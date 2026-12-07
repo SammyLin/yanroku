@@ -20,70 +20,15 @@ import (
 	"unicode"
 )
 
-type Template struct{ ID, Name, Prompt string }
+type Template struct {
+	ID, Name string
+	Prompt   prompt
+}
 type Language struct{ ID, Name string }
 
 var languages = []Language{{"zh-TW", "繁體中文（台灣）"}, {"en", "English"}, {"ja", "日本語"}}
 
-var templates = []Template{{"meeting", "會議摘要", `你是專業的會議記錄整理者。以下是一段錄音的逐字稿，格式為「[分:秒] 說話者: 內容」。逐字稿由語音辨識產生，可能有錯字或同音字，請依上下文理解。
-
-請用{language}撰寫會議摘要，以 Markdown 輸出，包含以下段落（段落標題也使用{language}）：
-
-## 概要
-2–4 句說明這段錄音的主題、目的與結論。
-
-## 重點
-條列主要討論內容，每點一句，依討論順序排列。
-
-## 決議
-只列出明確達成共識的決定。「提議」與「決議」要分清楚：只是有人提出、尚未確認的，不要放在這裡。沒有就寫「無」。
-
-## 待辦事項
-格式：- [ ] 事項 — 負責人（期限）。負責人或期限不明時寫「未指定」。沒有就寫「無」。
-
-## 未決問題
-尚未解決、需要後續追蹤的問題。沒有就寫「無」。
-
-規則：
-- 只根據逐字稿內容，不要捏造人名、數字、日期或結論。
-- 說話者名稱照逐字稿使用（例如 Speaker 1）。
-- 專有名詞與英文術語保留原文。
-- 直接輸出 Markdown 內容，不要加開場白或結語，不要用 ` + "```" + ` 包起來。
-
-逐字稿：
-{transcript}`}}
-
-const cleanupPrompt = `你是語音辨識逐字稿的校對員。下面每一行是一個片段，格式為「編號<TAB>文字」。
-
-請逐行校對「待校對」區的每一行：
-- 補上正確的全形標點符號（，。？！、：「」），修正明顯的斷句。
-- 修正明顯的語音辨識錯誤（同音字、錯詞、專有名詞），但只在上下文足以確定時才改；有多種可能時保留原文。
-- 一律轉為繁體中文，使用台灣用語（例如：影片、軟體、資訊、品質）。
-- 英文單字與專有名詞保持原樣，中英文之間不加多餘空格。
-- 只刪除同一行內明顯的口吃重複（例如「我我我們」），其他口語內容保留。
-- 這是校對，不是改寫：不要摘要、潤飾、補完句子、增加內容或加註解。
-- 絕對不要合併或拆分行，也不要把一行的內容移到另一行。
-
-{vocab}「上下文」區只供參考，不要輸出。
-
-輸出規則：只輸出「待校對」區的每一行，每行格式為「編號<TAB>校對後文字」，編號必須與輸入完全相同，行數與輸入相同。不要輸出其他任何文字，不要用 ` + "```" + ` 包起來。
-
-上下文（前）：
-{before}
-
-待校對：
-{lines}
-
-上下文（後）：
-{after}`
-
-const titlePrompt = `根據以下錄音逐字稿，為這段錄音取一個簡短的繁體中文標題（台灣用語）。
-- 描述實際討論的主題，不超過 20 個字。
-- 不要加「會議摘要」「錄音」「標題：」之類的前綴，不要加引號或標點結尾。
-- 只輸出標題本身，不要其他文字。
-
-逐字稿：
-{transcript}`
+var templates = []Template{{"meeting", "會議摘要", summaryMeetingPrompt}}
 
 const (
 	sentenceEnd  = "。！？!?"
@@ -347,7 +292,7 @@ func cleanup(ctx context.Context, cfg Config, t *task, rows []segRow) error {
 		slog.Info("cleanup", "recording", t.ID, "batch", i/cleanupBatch+1, "of", (len(rows)+cleanupBatch-1)/cleanupBatch)
 		prompt := buildCleanupPrompt(t.Settings.Vocab, format(rows[max(0, i-3):i]), format(batch),
 			format(rows[min(i+cleanupBatch, len(rows)):min(i+cleanupBatch+3, len(rows))]))
-		reply, usage, err := llmAsk(ctx, cfg, StepCleanup, prompt, t.Settings.Plan)
+		reply, usage, err := llmAsk(ctx, cfg, StepCleanup, cleanupPrompt.Version, prompt, t.Settings.Plan)
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -389,7 +334,7 @@ func buildCleanupPrompt(vocab []string, before, lines, after string) string {
 	if len(vocab) > 0 {
 		v = "專有名詞表（只在讀音或字形明顯相近時才改成這些詞，不要硬套）：" + strings.Join(vocab, "、") + "\n\n"
 	}
-	return strings.NewReplacer("{vocab}", v, "{before}", before, "{lines}", lines, "{after}", after).Replace(cleanupPrompt)
+	return strings.NewReplacer("{vocab}", v, "{before}", before, "{lines}", lines, "{after}", after).Replace(cleanupPrompt.Text)
 }
 
 // makeTitle asks LLM for a short zh-TW title; "" when the transcript is too short to title.
@@ -398,7 +343,7 @@ func makeTitle(ctx context.Context, cfg Config, t *task, text string) (string, *
 	if len(r) < 20 { // whisper hallucinates on silence; don't title noise
 		return "", nil, nil
 	}
-	reply, usage, err := llmAsk(ctx, cfg, StepTitle, strings.Replace(titlePrompt, "{transcript}", string(r[:min(len(r), 3000)]), 1), t.Settings.Plan)
+	reply, usage, err := llmAsk(ctx, cfg, StepTitle, titlePrompt.Version, strings.Replace(titlePrompt.Text, "{transcript}", string(r[:min(len(r), 3000)]), 1), t.Settings.Plan)
 	if err != nil {
 		return "", nil, err
 	}
@@ -409,11 +354,11 @@ func makeTitle(ctx context.Context, cfg Config, t *task, text string) (string, *
 
 // summarize fills the template with the Worker-built transcript ("[mm:ss] Name: text" lines) and asks LLM.
 func summarize(ctx context.Context, cfg Config, templateID, lang, transcript string, s jobSettings) (string, *LLMUsage, error) {
-	prompt, err := summaryPrompt(templateID, lang, transcript, s)
+	prompt, version, err := summaryPrompt(templateID, lang, transcript, s)
 	if err != nil {
 		return "", nil, err
 	}
-	reply, usage, err := llmAsk(ctx, cfg, StepSummary, prompt, s.Plan)
+	reply, usage, err := llmAsk(ctx, cfg, StepSummary, version, prompt, s.Plan)
 	if err != nil {
 		return "", nil, err
 	}
@@ -429,10 +374,8 @@ type actionItem struct {
 
 // extractActions asks the LLM for the action items of a finished summary (a second, cheap call on the summary, not the transcript).
 func extractActions(ctx context.Context, cfg Config, summaryMD string, s jobSettings) ([]actionItem, *LLMUsage, error) {
-	prompt := "從下面的會議摘要找出「待辦事項」（有人要做的後續行動）。只輸出一個 JSON 陣列，不要其他文字、不要 code fence：" +
-		`[{"text":"要做的事","owner":"負責人，摘要沒寫就省略","due":"期限 YYYY-MM-DD，摘要沒寫或無法確定就省略"}]。` +
-		"沒有待辦就輸出 []。不要編造摘要裡沒有的事。\n\n摘要：\n" + summaryMD
-	reply, usage, err := llmAsk(ctx, cfg, StepSummary, prompt, s.Plan)
+	prompt := strings.Replace(actionsPrompt.Text, "{summary}", summaryMD, 1)
+	reply, usage, err := llmAsk(ctx, cfg, StepSummary, actionsPrompt.Version, prompt, s.Plan)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -456,10 +399,11 @@ func parseActions(reply string) ([]actionItem, error) {
 }
 
 // summaryPrompt fills the template and puts the user's preferences (non-empty parts only) before 逐字稿：.
-func summaryPrompt(templateID, lang, transcript string, s jobSettings) (string, error) {
+// It also returns the template's prompt version.
+func summaryPrompt(templateID, lang, transcript string, s jobSettings) (string, string, error) {
 	i := slices.IndexFunc(templates, func(t Template) bool { return t.ID == templateID })
 	if i < 0 {
-		return "", fmt.Errorf("unknown template %q", templateID)
+		return "", "", fmt.Errorf("unknown template %q", templateID)
 	}
 	langName := lang
 	if j := slices.IndexFunc(languages, func(l Language) bool { return l.ID == lang }); j >= 0 {
@@ -476,12 +420,12 @@ func summaryPrompt(templateID, lang, transcript string, s jobSettings) (string, 
 	add("- 格式與語氣：%s", s.Instructions)
 	add("- 錄音中的「%s」就是使用者本人；待辦事項中屬於使用者的請標註「（我）」。", s.Me)
 	add("- 專有名詞：%s", strings.Join(s.Vocab, "、"))
-	tmpl := templates[i].Prompt
+	tmpl := templates[i].Prompt.Text
 	if len(prefs) > 0 {
 		block := "使用者偏好（只調整語氣、重點與詳略，不要改變上面規定的段落結構）：\n" + strings.Join(prefs, "\n") + "\n\n"
 		tmpl = strings.Replace(tmpl, "逐字稿：\n{transcript}", block+"逐字稿：\n{transcript}", 1)
 	}
-	return strings.NewReplacer("{language}", langName, "{transcript}", strings.TrimSpace(transcript)).Replace(tmpl), nil
+	return strings.NewReplacer("{language}", langName, "{transcript}", strings.TrimSpace(transcript)).Replace(tmpl), templates[i].Prompt.Version, nil
 }
 
 // tool resolves a Homebrew binary; launchd's PATH may lack /opt/homebrew/bin.
