@@ -94,6 +94,7 @@ func (t *task) recordUsage(ctx context.Context, step LLMStep, usage *LLMUsage) {
 		"total_tokens":      usage.TotalTokens,
 		"cost_usd":          usage.TotalCost,
 		"audio_seconds":     usage.AudioSeconds,
+		"prompt":            usage.Prompt,
 	}
 	if err := t.post(ctx, "usage", body, nil); err != nil {
 		slog.Warn("record llm usage", "kind", t.Kind, "id", t.ID, "step", step, "err", err)

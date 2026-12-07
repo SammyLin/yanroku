@@ -54,11 +54,11 @@ func TestSummaryPrompt(t *testing.T) {
 		{"me and vocab", jobSettings{Me: "Sammy", Vocab: []string{"Delta"}},
 			head + "- 錄音中的「Sammy」就是使用者本人；待辦事項中屬於使用者的請標註「（我）」。\n- 專有名詞：Delta"},
 	} {
-		got, err := summaryPrompt("meeting", "zh-TW", " [00:01] Sammy: 好\n", tc.s)
+		got, _, err := summaryPrompt("meeting", "zh-TW", " [00:01] Sammy: 好\n", tc.s)
 		if err != nil {
 			t.Fatal(err)
 		}
-		old := strings.NewReplacer("{language}", "繁體中文（台灣）", "{transcript}", "[00:01] Sammy: 好").Replace(templates[0].Prompt)
+		old := strings.NewReplacer("{language}", "繁體中文（台灣）", "{transcript}", "[00:01] Sammy: 好").Replace(templates[0].Prompt.Text)
 		want := old
 		if tc.want != "" {
 			want = strings.TrimSuffix(old, end) + "\n\n" + tc.want + end
@@ -67,7 +67,7 @@ func TestSummaryPrompt(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", tc.name, got, want)
 		}
 	}
-	if _, err := summaryPrompt("nope", "en", "", jobSettings{}); err == nil {
+	if _, _, err := summaryPrompt("nope", "en", "", jobSettings{}); err == nil {
 		t.Error("unknown template accepted")
 	}
 }

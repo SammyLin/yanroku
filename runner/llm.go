@@ -28,15 +28,17 @@ type LLMUsage struct {
 	Model            string
 	Provider         string
 	AudioSeconds     float64 // StepSTT only
+	Prompt           string  // the prompt's version (prompts.go), "" for STT
 }
 
 // llmAsk routes an LLM request to the appropriate provider based on config and step.
 // For Cloud mode (via job settings), it may override the model based on the user's plan.
-func llmAsk(ctx context.Context, cfg Config, step LLMStep, prompt string, planOverride *string) (string, *LLMUsage, error) {
+// promptVersion is the filled prompt's version (prompts.go); it comes back in the usage.
+func llmAsk(ctx context.Context, cfg Config, step LLMStep, promptVersion, prompt string, planOverride *string) (string, *LLMUsage, error) {
 	provider := cmp.Or(cfg.LLMProvider, "acp") // a Config not built by loadConfig has it empty
 	model := selectModel(cfg, step, planOverride)
 
-	slog.Info("llm request", "provider", provider, "step", step, "model", model)
+	slog.Info("llm request", "provider", provider, "step", step, "model", model, "prompt", promptVersion)
 
 	switch provider {
 	case "openrouter":
@@ -56,6 +58,7 @@ func llmAsk(ctx context.Context, cfg Config, step LLMStep, prompt string, planOv
 				TotalCost:        usage.TotalCost,
 				Model:            model,
 				Provider:         "openrouter",
+				Prompt:           promptVersion,
 			}
 		}
 		return reply, llmUsage, nil
@@ -69,7 +72,7 @@ func llmAsk(ctx context.Context, cfg Config, step LLMStep, prompt string, planOv
 			return "", nil, err
 		}
 		// ACP doesn't provide usage info
-		return reply, &LLMUsage{Provider: "acp", Model: cfg.ACPModel}, nil
+		return reply, &LLMUsage{Provider: "acp", Model: cfg.ACPModel, Prompt: promptVersion}, nil
 
 	default:
 		return "", nil, fmt.Errorf("unknown LLM provider: %s", provider)
