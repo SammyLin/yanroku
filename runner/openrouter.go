@@ -57,7 +57,7 @@ type openRouterUsage struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
 	TotalTokens      int     `json:"total_tokens"`
-	TotalCost        float64 `json:"total_cost"` // USD
+	TotalCost        float64 `json:"cost"` // USD (OpenRouter credits)
 }
 
 type openRouterAPIError struct {
