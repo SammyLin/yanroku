@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -93,5 +94,15 @@ func TestProviderPrefs(t *testing.T) {
 	}
 	if got := providerPrefs("anthropic/claude-sonnet-5.5"); got.Only != nil || got.DataCollection != "deny" {
 		t.Errorf("anthropic prefs = %+v", got)
+	}
+}
+
+func TestOpenRouterUsageCost(t *testing.T) {
+	var r openRouterResponse
+	if err := json.Unmarshal([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0.0012}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Usage.TotalCost != 0.0012 {
+		t.Errorf("cost = %v, want 0.0012", r.Usage.TotalCost)
 	}
 }
