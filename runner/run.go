@@ -101,6 +101,17 @@ func (t *task) recordUsage(ctx context.Context, step LLMStep, usage *LLMUsage) {
 	}
 }
 
+// recordTimings posts how long each step of a recording job took (Cloud keeps it; self-host has no such route).
+func (t *task) recordTimings(ctx context.Context, ms map[string]int64) {
+	body := map[string]any{}
+	for k, v := range ms {
+		body[k] = v
+	}
+	if err := t.post(ctx, "timings", body, nil); err != nil {
+		slog.Warn("record timings", "id", t.ID, "err", err)
+	}
+}
+
 // sttPausedUntil: while Groq's quota is exhausted this runner only claims summaries. Only the run loop goroutine
 // (and runJob, which it calls synchronously) touches it.
 var sttPausedUntil time.Time

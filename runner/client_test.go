@@ -204,7 +204,7 @@ func TestPublish(t *testing.T) {
 		os.WriteFile(play, []byte("aac"), 0o644)
 		tk := &task{job: job{Kind: "recording", ID: 5, Filename: "a.m4a"}, c: c}
 		segs := []Segment{{0, 1.5, "今天我們來討論一下下一季的產品規劃"}, {1.5, 3, "好的"}, {3, 4, "沒問題"}}
-		if err := publish(t.Context(), cfg, tk, 4, segs, []int{2, 0, 2}, map[int][]float32{2: {0.6, 0.8}}, play); err != nil {
+		if err := publish(t.Context(), cfg, tk, 4, segs, []int{2, 0, 2}, map[int][]float32{2: {0.6, 0.8}}, play, time.Now(), map[string]int64{"stt_ms": 7}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -220,6 +220,9 @@ func TestPublish(t *testing.T) {
 		}
 		if b := f.body("POST /api/runner/recordings/5/heartbeat"); b["status"] != "cleaning" {
 			t.Fatalf("heartbeat: %v", b)
+		}
+		if b := f.body("POST /api/runner/recordings/5/timings"); b["stt_ms"] != 7.0 || b["total_ms"] == nil || b["cleanup_ms"] == nil {
+			t.Fatalf("timings: %v", b)
 		}
 		if b := f.body("POST /api/runner/recordings/5/clean"); b["title"] != "你好，世界" {
 			t.Fatalf("clean/title: %v", b)

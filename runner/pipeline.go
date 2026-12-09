@@ -105,11 +105,12 @@ func processRecording(ctx context.Context, cfg Config, t *task) error {
 		slog.Error("speaker embeddings failed", "recording", t.ID, "err", err)
 	}
 	t4 := time.Now()
-	if err := publish(ctx, cfg, t, duration, segs, spk, embs, play); err != nil {
+	timings := map[string]int64{"download_ms": t1.Sub(t0).Milliseconds(), "convert_ms": t2.Sub(t1).Milliseconds(),
+		"stt_ms": t3.Sub(t2).Milliseconds(), "diarize_ms": t4.Sub(t3).Milliseconds()}
+	if err := publish(ctx, cfg, t, duration, segs, spk, embs, play, t0, timings); err != nil {
 		return err
 	}
-	slog.Info("processed", "recording", t.ID, "download", t1.Sub(t0).Round(time.Millisecond), "convert", t2.Sub(t1).Round(time.Millisecond),
-		"stt", t3.Sub(t2).Round(time.Millisecond), "diarize", t4.Sub(t3).Round(time.Millisecond), "publish", time.Since(t4).Round(time.Millisecond))
+	slog.Info("processed", "recording", t.ID, "ms", timings)
 	return nil
 }
 
@@ -118,7 +119,10 @@ func tail(b []byte) string {
 }
 
 // publish uploads the transcript and play.m4a, cleans it up and titles it via ACP, and marks the job done.
-func publish(ctx context.Context, cfg Config, t *task, duration float64, segs []Segment, spk []int, embs map[int][]float32, play string) error {
+// timings gets upload_ms, cleanup_ms, title_ms and total_ms (since start) and goes to the Worker before done.
+func publish(ctx context.Context, cfg Config, t *task, duration float64, segs []Segment, spk []int, embs map[int][]float32, play string,
+	start time.Time, timings map[string]int64) error {
+	t0 := time.Now()
 	type speaker struct {
 		Label       string    `json:"label"`
 		DisplayName string    `json:"display_name"`
@@ -161,6 +165,7 @@ func publish(ctx context.Context, cfg Config, t *task, duration float64, segs []
 		return fmt.Errorf("upload play.m4a: %w", err)
 	}
 
+	t1 := time.Now()
 	rows := make([]segRow, len(segs))
 	for i, s := range segs {
 		rows[i] = segRow{res.SegmentIDs[i], s.Text}
@@ -176,6 +181,7 @@ func publish(ctx context.Context, cfg Config, t *task, duration float64, segs []
 			slog.Error("cleanup failed", "recording", t.ID, "err", err)
 		}
 	}
+	t2 := time.Now()
 	var text strings.Builder
 	for _, r := range rows {
 		text.WriteString(r.text + "\n")
@@ -191,6 +197,9 @@ func publish(ctx context.Context, cfg Config, t *task, duration float64, segs []
 		}
 	}
 
+	timings["upload_ms"], timings["cleanup_ms"], timings["title_ms"] = t1.Sub(t0).Milliseconds(), t2.Sub(t1).Milliseconds(), time.Since(t2).Milliseconds()
+	timings["total_ms"] = time.Since(start).Milliseconds()
+	t.recordTimings(ctx, timings)
 	return t.post(ctx, "done", map[string]any{}, nil)
 }
 
